@@ -1,0 +1,30 @@
+# Environment variables
+.env
+
+# Excel files
+*.xlsx
+*.xls
+
+# Resume files
+*.pdf
+
+# Python virtual environment
+.venv/
+venv/
+
+# Python cache
+__pycache__/
+*.pyc
+*.pyo
+
+# macOS
+.DS_Store
+
+# VS Code
+.vscode/
+
+# IntelliJ
+.idea/
+
+# Generated files
+bounced_emails.txt
