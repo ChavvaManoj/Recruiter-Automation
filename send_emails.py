@@ -11,14 +11,18 @@ from dotenv import load_dotenv
 # CONFIGURATION
 # ==========================
 
-EXCEL_FILE = "recruiters_deduplicated.xlsx"
-RESUME_FILE = "resume.pdf"
+# Use absolute paths so the script works regardless of working directory
+SCRIPT_DIR  = os.path.dirname(os.path.abspath(__file__))
+EXCEL_FILE  = os.path.join(SCRIPT_DIR, "recruiters_deduplicated.xlsx")
+RESUME_FILE = os.path.join(SCRIPT_DIR, "resume.pdf")
 
 MIN_DELAY = 45
 MAX_DELAY = 90
 MAX_EMAILS_PER_RUN = 300
+SAVE_EVERY_N = 1           # save after every send — no progress lost if interrupted
 
 emails_sent = 0
+unsaved_changes = False
 
 # ==========================
 # LOAD ENVIRONMENT VARIABLES
@@ -33,8 +37,18 @@ if not EMAIL or not APP_PASSWORD:
     raise Exception("EMAIL or APP_PASSWORD missing in .env")
 
 # ==========================
-# READ EXCEL
+# VALIDATE FILES EXIST
 # ==========================
+
+if not os.path.exists(EXCEL_FILE):
+    raise FileNotFoundError(f"Excel file not found: {EXCEL_FILE}")
+
+if not os.path.exists(RESUME_FILE):
+    raise FileNotFoundError(f"Resume not found: {RESUME_FILE}")
+
+# Load resume once — avoid re-reading on every iteration
+with open(RESUME_FILE, "rb") as f:
+    RESUME_DATA = f.read()
 
 # ==========================
 # READ EXCEL
@@ -42,19 +56,75 @@ if not EMAIL or not APP_PASSWORD:
 
 df = pd.read_excel(EXCEL_FILE)
 
-print("Columns found:")
-print(df.columns.tolist())
+print("Columns found:", df.columns.tolist())
+print(f"Total rows: {len(df)}\n")
 
-# Create Status column if missing
 if "Status" not in df.columns:
     df["Status"] = ""
 
-# Ensure required columns exist
-required_columns = ["Name", "Email", "Company"]
-
-for col in required_columns:
+for col in ["Name", "Email", "Company"]:
     if col not in df.columns:
         raise Exception(f"Missing required column: {col}")
+
+# ==========================
+# HELPERS
+# ==========================
+
+def is_valid_email(email: str) -> bool:
+    return isinstance(email, str) and "@" in email and "." in email.split("@")[-1]
+
+
+def safe_save(dataframe, filepath, label=""):
+    """Save the dataframe and print the full path, or surface the real error."""
+    try:
+        dataframe.to_excel(filepath, index=False)
+        tag = f" ({label})" if label else ""
+        print(f"  💾 Saved{tag} → {filepath}")
+        return True
+    except PermissionError:
+        print(f"  ⚠️  Save FAILED — close the file in Excel/Numbers first:\n     {filepath}")
+    except Exception as e:
+        print(f"  ⚠️  Save FAILED — {e}")
+    return False
+
+
+def build_message(sender: str, recipient: str, first_name: str, company: str) -> EmailMessage:
+
+    subject = f"Spring Boot + React Developer — 2 YOE | Open to roles at {company}"
+
+    body = f"""\
+Hi {first_name},
+
+I'm a Java Full Stack Developer with 2+ years building enterprise and government-grade systems — and I'd love to explore Backend or Full Stack openings at {company}.
+
+What I bring:
+
+• Spring Boot, React, PostgreSQL, REST APIs — production-grade, not just coursework
+• Experience on high-reliability enterprise systems handling real user load
+• Clean code practices, API design, and end-to-end ownership of features
+
+My work: https://manoj-chavva-resume.vercel.app
+Resume attached.
+
+Happy to jump on a quick call if anything looks like a fit.
+
+Best,
+Manoj Chavva
+LinkedIn: https://www.linkedin.com/in/manoj-chavva-b26548217/
+"""
+
+    msg = EmailMessage()
+    msg["From"] = sender
+    msg["To"] = recipient
+    msg["Subject"] = subject
+    msg.set_content(body)
+    msg.add_attachment(
+        RESUME_DATA,
+        maintype="application",
+        subtype="pdf",
+        filename="Manoj_Chavva_Resume.pdf",
+    )
+    return msg
 
 
 # ==========================
@@ -62,99 +132,74 @@ for col in required_columns:
 # ==========================
 
 for index, row in df.iterrows():
+    recruiter_email = ""  # set early so except block can always reference it
 
     try:
-        name = str(row["Name"]).strip()
-        first_name = name.split()[0]
+        name             = str(row["Name"]).strip()
+        recruiter_email  = str(row["Email"]).strip()
+        company          = str(row["Company"]).strip()
+        status           = str(row["Status"]).strip().upper()
 
-        recruiter_email = str(row["Email"]).strip()
-        company = str(row["Company"]).strip()
-
-        status = str(row["Status"]).strip().upper()
-
+        # Skip already-processed rows
+        # Add "FAILED" here too if you don't want to retry failures
         if status in ["SENT", "BOUNCED"]:
-            print(f"Skipping {recruiter_email} (already sent)")
+            print(f"  Skipping {recruiter_email} ({status})")
             continue
 
-        subject = f"Java Full Stack Developer | Exploring Opportunities at {company}"
+        # Skip rows with missing or invalid data
+        if not name or not company or not is_valid_email(recruiter_email):
+            print(f"  Skipping row {index} — missing or invalid data")
+            df.at[index, "Status"] = "SKIPPED"
+            unsaved_changes = True
+            continue
 
-        body = f"""
-Hi {first_name},
+        first_name = name.split()[0]
 
-I came across opportunities at {company} and would love to be considered for any Java Full Stack or Backend Developer openings.
+        msg = build_message(EMAIL, recruiter_email, first_name, company)
 
-Quick snapshot:
-
-• 2+ years of experience building enterprise applications using Spring Boot, React, PostgreSQL, and REST APIs
-• Experience working on large-scale enterprise and government systems with a focus on reliability and performance
-• Strong foundation in backend development, database design, and full-stack application development
-
-Portfolio:
-https://manoj-chavva-resume.vercel.app
-
-I've attached my resume for your review and would appreciate the opportunity to discuss any suitable openings.
-
-Thank you for your time and consideration.
-
-Best Regards,
-Manoj Chavva
-
-LinkedIn:
-https://www.linkedin.com/in/manoj-chavva-b26548217/
-"""
-
-        msg = EmailMessage()
-        msg["From"] = EMAIL
-        msg["To"] = recruiter_email
-        msg["Subject"] = subject
-
-        msg.set_content(body)
-
-        # Attach Resume
-        with open(RESUME_FILE, "rb") as f:
-            file_data = f.read()
-
-        msg.add_attachment(
-            file_data,
-            maintype="application",
-            subtype="pdf",
-            filename="Manoj_Chavva_Resume.pdf"
-        )
-
-        # Send Email
         with smtplib.SMTP_SSL("smtp.gmail.com", 465) as smtp:
             smtp.login(EMAIL, APP_PASSWORD)
             smtp.send_message(msg)
 
-        print(f"✓ Sent to {name} ({recruiter_email})")
+        print(f"  ✓  {name} <{recruiter_email}>")
 
         df.at[index, "Status"] = "SENT"
-
         emails_sent += 1
+        unsaved_changes = True
+
+        # Save every N successes to reduce I/O without risking big loss on crash
+        if emails_sent % SAVE_EVERY_N == 0:
+            if safe_save(df, EXCEL_FILE, label=f"{emails_sent} sent so far"):
+                unsaved_changes = False
 
         if emails_sent >= MAX_EMAILS_PER_RUN:
-            df.to_excel(EXCEL_FILE, index=False)
-
-            print(f"\nReached limit of {MAX_EMAILS_PER_RUN} successful emails.")
+            print(f"\n  Reached limit of {MAX_EMAILS_PER_RUN} emails. Stopping.")
             break
 
-
-        # Save progress
-        df.to_excel(EXCEL_FILE, index=False)
-
         delay = random.randint(MIN_DELAY, MAX_DELAY)
-
-        print(f"Waiting {delay} seconds...\n")
-
+        print(f"  ⏳ Waiting {delay}s...\n")
         time.sleep(delay)
-    
-    
+
+    except smtplib.SMTPRecipientsRefused:
+        print(f"  ✗  Bounced: {recruiter_email}")
+        df.at[index, "Status"] = "BOUNCED"
+        unsaved_changes = True
+
+    except smtplib.SMTPAuthenticationError:
+        # Auth failure affects all sends — abort immediately
+        print("\n  ✗  Authentication failed. Check EMAIL / APP_PASSWORD in .env")
+        break
 
     except Exception as e:
-        print(f"✗ Failed: {recruiter_email}")
-        print(e)
-
+        print(f"  ✗  Failed: {recruiter_email} — {e}")
         df.at[index, "Status"] = "FAILED"
-        df.to_excel(EXCEL_FILE, index=False)
+        unsaved_changes = True
 
-print("\nCompleted.")
+# ==========================
+# FINAL SAVE
+# ==========================
+
+if unsaved_changes:
+    safe_save(df, EXCEL_FILE, label="final")
+
+print(f"\nDone. Emails sent this run: {emails_sent}")
