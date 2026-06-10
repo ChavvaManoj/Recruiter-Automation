@@ -38,7 +38,7 @@ print("Selecting inbox...")
 mail.select("inbox")
 
 since_date = (
-    datetime.now() - timedelta(days=1)
+    datetime.now() - timedelta(days=3)
 ).strftime("%d-%b-%Y")
 
 print(f"Searching emails since {since_date}")
@@ -94,6 +94,8 @@ for i, eid in enumerate(email_ids, start=1):
 
                 print(f"Bounce found: {subject}")
 
+                # Move to trash/delete
+                mail.store(eid, '+FLAGS', '\\Deleted')
                 body = ""
 
                 if msg.is_multipart():
@@ -172,7 +174,7 @@ for addr in unique_bounces:
 
 print("\nLoading recruiters.xlsx...")
 
-df = pd.read_excel("recruiters.xlsx")
+df = pd.read_excel("recruiters_deduplicated.xlsx")
 
 print(
     f"Loaded {len(df)} recruiter records"
@@ -219,7 +221,7 @@ for bounced_email in unique_bounces:
 # ====================================
 
 df.to_excel(
-    "recruiters.xlsx",
+    "recruiters_deduplicated.xlsx",
     index=False
 )
 
@@ -228,7 +230,7 @@ print(
 )
 
 print(
-    "recruiters.xlsx updated successfully"
+    "recruiters_deduplicated.xlsx updated successfully"
 )
 # ====================================
 # SAVE BOUNCE LIST
