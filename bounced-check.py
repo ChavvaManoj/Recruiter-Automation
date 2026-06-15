@@ -38,7 +38,7 @@ print("Selecting inbox...")
 mail.select("inbox")
 
 since_date = (
-    datetime.now() - timedelta(days=3)
+    datetime.now() - timedelta(days=6)
 ).strftime("%d-%b-%Y")
 
 print(f"Searching emails since {since_date}")
